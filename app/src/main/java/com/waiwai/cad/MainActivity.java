@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.ScaleGestureDetector;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -33,6 +34,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private long handle = 0L;
     private SurfaceView surfaceView;
+    private ScaleGestureDetector scaleDetector;
     private TextView status;
     private volatile boolean surfaceReady = false;
     private volatile boolean drawingLoaded = false;
@@ -66,6 +68,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         FrameLayout workArea = new FrameLayout(this);
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
+        scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(ScaleGestureDetector detector) {
+                if (handle != 0L && drawingLoaded) {
+                    float factor = Math.max(0.5f, Math.min(2.0f, detector.getScaleFactor()));
+                    try {
+                        engine.nativeZoomBy(handle, factor);
+                        scheduleFrame();
+                    } catch (Throwable t) {
+                        runOnUiThread(() -> status.setText("خطای بزرگنمایی: " + t.getMessage()));
+                    }
+                }
+                return true;
+            }
+        });
+        surfaceView.setOnTouchListener((view, event) -> {
+            scaleDetector.onTouchEvent(event);
+            return true;
+        });
         workArea.addView(surfaceView, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout centerControls = new LinearLayout(this);
