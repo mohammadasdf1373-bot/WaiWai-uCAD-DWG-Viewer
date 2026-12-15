@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.waiwai.cad'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.waiwai.cad'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0-engine-bootstrap'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    sourceSets {
+        main.jniLibs.srcDirs = ['src/main/jniLibs']
+    }
+}
