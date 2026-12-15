@@ -11,12 +11,40 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Inspect uCAD engine and build debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+
+      - name: Inspect bundled uCAD native archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="libucadmobile.zip.tmp"
+          test -s "$ARCHIVE"
+          mkdir -p engine-inspection/extracted
+          unzip -t "$ARCHIVE" | tee engine-inspection/archive-test.txt
+          unzip -q "$ARCHIVE" -d engine-inspection/extracted
+          {
+            echo "Archive: $ARCHIVE"
+            echo "Archive bytes: $(stat -c%s "$ARCHIVE")"
+            echo
+            echo "All shared libraries:"
+            find engine-inspection/extracted -type f -name '*.so' -print | sort
+            echo
+            while IFS= read -r -d '' so; do
+              echo "===== $so ====="
+              file "$so"
+              readelf -h "$so" | grep -E 'Class:|Machine:|Type:' || true
+              echo "-- NEEDED --"
+              readelf -d "$so" | grep NEEDED || true
+              echo
+            done < <(find engine-inspection/extracted -type f -name '*.so' -print0 | sort -z)
+          } | tee engine-inspection/native-report.txt
+          test -s engine-inspection/native-report.txt
+          grep -q '\.so' engine-inspection/native-report.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -51,4 +79,11 @@ jobs:
         with:
           name: WaiWai-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload native inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: uCAD-native-inspection
+          path: engine-inspection/
           if-no-files-found: error
