@@ -131,25 +131,38 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // Android 11+ keeps a diagnostic record for the previous process, including
     // native tombstones when the OS makes them available to the app.
     private void showPreviousExitReport() {
-        String report = buildPreviousExitReport();
-        TextView body = new TextView(this);
-        body.setText(report);
-        body.setTextIsSelectable(true);
-        body.setPadding(28, 20, 28, 20);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(body);
-        new android.app.AlertDialog.Builder(this)
-            .setTitle("گزارش فنی بسته‌شدن برنامه")
-            .setView(scroll)
-            .setNegativeButton("بستن", null)
-            .setPositiveButton("ارسال گزارش", (dialog, which) -> {
-                Intent share = new Intent(Intent.ACTION_SEND);
-                share.setType("text/plain");
-                share.putExtra(Intent.EXTRA_SUBJECT, "WaiWai crash diagnostic");
-                share.putExtra(Intent.EXTRA_TEXT, report);
-                startActivity(Intent.createChooser(share, "ارسال گزارش خطا"));
-            })
-            .show();
+        // Historical exit traces may be slow or block in the platform provider.
+        // Never read them on the Android main/UI thread.
+        status.setText("در حال تهیه گزارش فنی در پس‌زمینه…");
+        final android.app.ProgressDialog progress =
+            android.app.ProgressDialog.show(this, "گزارش‌گیری", "لطفاً صبر کنید…", true, false);
+        Thread worker = new Thread(() -> {
+            final String report = buildPreviousExitReport();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                progress.dismiss();
+                TextView body = new TextView(this);
+                body.setText(report);
+                body.setTextIsSelectable(true);
+                body.setPadding(28, 20, 28, 20);
+                android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+                scroll.addView(body);
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("گزارش فنی بسته‌شدن برنامه")
+                    .setView(scroll)
+                    .setNegativeButton("بستن", null)
+                    .setPositiveButton("ارسال گزارش", (dialog, which) -> {
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("text/plain");
+                        share.putExtra(Intent.EXTRA_SUBJECT, "WaiWai crash diagnostic");
+                        share.putExtra(Intent.EXTRA_TEXT, report);
+                        startActivity(Intent.createChooser(share, "ارسال گزارش خطا"));
+                    })
+                    .show();
+            });
+        }, "WaiWai-Diagnostics");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private String buildPreviousExitReport() {
