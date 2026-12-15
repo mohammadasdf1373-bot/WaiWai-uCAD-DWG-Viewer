@@ -88,15 +88,30 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void chooseDrawing() {
+        status.setText("در حال باز کردن انتخاب‌گر فایل…");
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            // Keep the picker broad: Android providers often label DWG as octet-stream.
+            // Many file providers expose DWG as application/octet-stream or */*.
             i.setType("*/*");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, PICK_DWG);
-        } catch (android.content.ActivityNotFoundException e) {
-            status.setText("فایل‌گزین اندروید پیدا نشد؛ برنامه Files یا مدیریت فایل را فعال کنید.");
+        } catch (android.content.ActivityNotFoundException | SecurityException first) {
+            // Fallback for devices whose document picker is disabled or unavailable.
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                fallback.setType("*/*");
+                fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(Intent.createChooser(fallback, "انتخاب فایل DWG"), PICK_DWG);
+            } catch (Throwable second) {
+                status.setText("باز کردن فایل‌گزین ناموفق بود: " + second.getClass().getSimpleName()
+                    + " — " + second.getMessage());
+                android.widget.Toast.makeText(this, "فایل‌گزین در گوشی باز نشد", android.widget.Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable t) {
+            status.setText("خطا در اجرای انتخاب فایل: " + t.getClass().getSimpleName() + " — " + t.getMessage());
+            android.widget.Toast.makeText(this, "خطا: " + t.getMessage(), android.widget.Toast.LENGTH_LONG).show();
         }
     }
 
