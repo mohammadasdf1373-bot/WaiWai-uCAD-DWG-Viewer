@@ -29,7 +29,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long handle = 0L;
     private SurfaceView surfaceView;
     private TextView status;
-    private boolean surfaceReady = false;
+    private volatile boolean surfaceReady = false;
+    private volatile boolean drawingLoaded = false;
     private boolean frameScheduled = false;
 
     @Override public void onCreate(Bundle state) {
@@ -134,7 +135,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 final String message = loaded
                     ? "فایل به موتور uCAD تحویل شد: " + name + (result == null || result.isEmpty() ? "" : "\n" + result)
                     : "موتور فایل را نپذیرفت: " + name + (result == null ? "" : "\n" + result);
-                runOnUiThread(() -> status.setText(message));
+                runOnUiThread(() -> {
+                    drawingLoaded = loaded;
+                    status.setText(message);
+                    if (drawingLoaded) scheduleFrame();
+                });
             } catch (Throwable t) {
                 final String message = "خطا در بازکردن فایل: " + t.getClass().getSimpleName() + " — " + t.getMessage();
                 runOnUiThread(() -> status.setText(message));
@@ -157,7 +162,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         try {
             engine.nativeSurfaceCreated(handle, holder.getSurface());
             surfaceReady = true;
-            scheduleFrame();
+            // Do not call the native renderer until a drawing has actually loaded.
+            if (drawingLoaded) scheduleFrame();
         } catch (Throwable t) {
             runOnUiThread(() -> status.setText("خطای ایجاد سطح نمایش: " + t.getMessage()));
         }
@@ -175,7 +181,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void scheduleFrame() {
-        if (!frameScheduled && surfaceReady) {
+        if (!frameScheduled && surfaceReady && drawingLoaded) {
             frameScheduled = true;
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -183,7 +189,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void doFrame(long frameTimeNanos) {
         frameScheduled = false;
-        if (!surfaceReady || handle == 0L) return;
+        if (!surfaceReady || handle == 0L || !drawingLoaded) return;
         try { engine.nativeDrawFrame(handle); }
         catch (Throwable t) {
             status.setText("خطای رندر موتور: " + t.getMessage());
@@ -194,6 +200,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override protected void onDestroy() {
         surfaceReady = false;
+        drawingLoaded = false;
         Choreographer.getInstance().removeFrameCallback(this);
         io.shutdownNow();
         if (handle != 0L) {
