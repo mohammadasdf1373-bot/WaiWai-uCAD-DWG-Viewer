@@ -51,11 +51,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         toolbar.addView(title, new LinearLayout.LayoutParams(0, 52, 1));
 
         Button open = new Button(this);
-        open.setText("باز کردن DWG");
+        open.setText("انتخاب فایل DWG");
         toolbar.addView(open, new LinearLayout.LayoutParams(-2, 52));
         open.setOnClickListener(v -> chooseDrawing());
 
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+
+        Button choose = new Button(this);
+        choose.setText("برای آزمایش، اینجا بزنید و فایل DWG را انتخاب کنید");
+        choose.setTextSize(16);
+        choose.setOnClickListener(v -> chooseDrawing());
+        root.addView(choose, new LinearLayout.LayoutParams(-1, 64));
 
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
@@ -66,6 +72,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status.setTextSize(14);
         status.setPadding(14, 10, 14, 12);
         status.setText("موتور uCAD در حال راه‌اندازی است…");
+        status.setGravity(Gravity.CENTER);
+        status.setOnClickListener(v -> chooseDrawing());
         root.addView(status, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
 
@@ -80,12 +88,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void chooseDrawing() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/acad", "application/octet-stream", "image/vnd.dwg"});
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, PICK_DWG);
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            // Keep the picker broad: Android providers often label DWG as octet-stream.
+            i.setType("*/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, PICK_DWG);
+        } catch (android.content.ActivityNotFoundException e) {
+            status.setText("فایل‌گزین اندروید پیدا نشد؛ برنامه Files یا مدیریت فایل را فعال کنید.");
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
