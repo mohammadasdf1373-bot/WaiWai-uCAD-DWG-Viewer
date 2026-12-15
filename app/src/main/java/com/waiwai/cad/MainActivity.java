@@ -1,10 +1,14 @@
 package com.waiwai.cad;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.util.Base64;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.view.Choreographer;
@@ -18,6 +22,9 @@ import android.widget.TextView;
 import com.ucad.mobile.NativeBridge;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -60,6 +67,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
 
+        Button diagnostics = new Button(this);
+        diagnostics.setText("گزارش علت بسته‌شدن نسخه قبلی");
+        diagnostics.setOnClickListener(v -> showPreviousExitReport());
+        root.addView(diagnostics, new LinearLayout.LayoutParams(-1, 52));
+
         Button choose = new Button(this);
         choose.setText("برای آزمایش، اینجا بزنید و فایل DWG را انتخاب کنید");
         choose.setTextSize(16);
@@ -87,6 +99,103 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 : "موتور بارگذاری شد اما ساخت نمونه موتور ناموفق بود.");
         } catch (Throwable t) {
             status.setText("خطای بارگذاری موتور: " + t.getClass().getSimpleName() + " — " + t.getMessage());
+        }
+    }
+
+
+    // Android 11+ keeps a diagnostic record for the previous process, including
+    // native tombstones when the OS makes them available to the app.
+    private void showPreviousExitReport() {
+        String report = buildPreviousExitReport();
+        TextView body = new TextView(this);
+        body.setText(report);
+        body.setTextIsSelectable(true);
+        body.setPadding(28, 20, 28, 20);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(body);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("گزارش فنی بسته‌شدن برنامه")
+            .setView(scroll)
+            .setNegativeButton("بستن", null)
+            .setPositiveButton("ارسال گزارش", (dialog, which) -> {
+                Intent share = new Intent(Intent.ACTION_SEND);
+                share.setType("text/plain");
+                share.putExtra(Intent.EXTRA_SUBJECT, "WaiWai crash diagnostic");
+                share.putExtra(Intent.EXTRA_TEXT, report);
+                startActivity(Intent.createChooser(share, "ارسال گزارش خطا"));
+            })
+            .show();
+    }
+
+    private String buildPreviousExitReport() {
+        StringBuilder out = new StringBuilder();
+        out.append("WaiWai diagnostic report\\n")
+            .append("Android SDK: ").append(Build.VERSION.SDK_INT).append("\\n")
+            .append("Device: ").append(Build.MANUFACTURER).append(" ")
+            .append(Build.MODEL).append("\\n");
+        if (Build.VERSION.SDK_INT < 30) {
+            return out.append("ApplicationExitInfo requires Android 11 or newer.").toString();
+        }
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            java.util.List<ApplicationExitInfo> exits =
+                am.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
+            if (exits == null || exits.isEmpty()) {
+                return out.append("No historical process exit record returned by Android.").toString();
+            }
+            int index = 0;
+            for (ApplicationExitInfo info : exits) {
+                out.append("\\n--- Exit #").append(++index).append(" ---\\n")
+                    .append("Reason: ").append(exitReasonName(info.getReason()))
+                    .append(" (").append(info.getReason()).append(")\\n")
+                    .append("Timestamp: ").append(info.getTimestamp()).append("\\n")
+                    .append("Status: ").append(info.getStatus()).append("\\n")
+                    .append("Description: ").append(info.getDescription()).append("\\n")
+                    .append("PSS: ").append(info.getPss()).append(" KB; RSS: ")
+                    .append(info.getRss()).append(" KB\\n");
+                InputStream trace = info.getTraceInputStream();
+                if (trace != null) {
+                    try (InputStream in = trace; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[8192];
+                        int n;
+                        while ((n = in.read(buffer)) != -1 && bytes.size() < 1024 * 1024) {
+                            bytes.write(buffer, 0, n);
+                        }
+                        byte[] raw = bytes.toByteArray();
+                        String decoded = new String(raw, StandardCharsets.UTF_8);
+                        boolean printable = decoded.length() > 0;
+                        for (int i = 0; i < Math.min(decoded.length(), 300); i++) {
+                            char ch = decoded.charAt(i);
+                            if (ch < 9 || (ch > 13 && ch < 32)) { printable = false; break; }
+                        }
+                        out.append("Trace (").append(raw.length).append(" bytes):\\n");
+                        out.append(printable ? decoded : Base64.encodeToString(raw, Base64.NO_WRAP));
+                        out.append("\\n");
+                    } catch (Exception e) {
+                        out.append("Trace read error: ").append(e).append("\\n");
+                    }
+                } else {
+                    out.append("Native/ANR trace unavailable from Android for this exit.\\n");
+                }
+            }
+        } catch (Throwable t) {
+            out.append("Diagnostic read failed: ").append(t.getClass().getName())
+                .append(": ").append(t.getMessage());
+        }
+        return out.toString();
+    }
+
+    private String exitReasonName(int reason) {
+        if (Build.VERSION.SDK_INT < 30) return String.valueOf(reason);
+        switch (reason) {
+            case ApplicationExitInfo.REASON_CRASH: return "JAVA_CRASH";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "NATIVE_CRASH";
+            case ApplicationExitInfo.REASON_ANR: return "ANR";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "LOW_MEMORY";
+            case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
+            case ApplicationExitInfo.REASON_USER_REQUESTED: return "USER_REQUESTED";
+            default: return "OTHER";
         }
     }
 
