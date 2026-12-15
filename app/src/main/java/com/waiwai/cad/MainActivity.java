@@ -98,7 +98,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         FrameLayout.LayoutParams controlsParams = new FrameLayout.LayoutParams(
             -1, -2, Gravity.CENTER);
+        centerControls.setClickable(true);
+        centerControls.setFocusable(true);
+        centerControls.setElevation(100f);
         workArea.addView(centerControls, controlsParams);
+        centerControls.bringToFront();
+        choose.bringToFront();
+        diagnostics.bringToFront();
         root.addView(workArea, new LinearLayout.LayoutParams(-1, 0, 1));
 
         status = new TextView(this);
