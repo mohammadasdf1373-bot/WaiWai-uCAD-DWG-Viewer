@@ -18,7 +18,7 @@ public final class NativeBridge {
     public native void nativeSurfaceDestroyed(long handle);
     public native boolean nativeDrawFrame(long handle);
     public native String nativeOpenDrawingFd(long handle, int fd, String fileName);
-    public native boolean nativeFitView(long handle);
+    public native boolean nativeFitView(long handle);\n    /** Zoom the current drawing by a multiplicative factor (greater than 1 zooms in). */\n    public native boolean nativeZoomBy(long handle, double factor);
     public native boolean nativeHasDrawing(long handle);
     public native int nativeOpenProgress(long handle);
     public native void nativeReleaseGl(long handle);
