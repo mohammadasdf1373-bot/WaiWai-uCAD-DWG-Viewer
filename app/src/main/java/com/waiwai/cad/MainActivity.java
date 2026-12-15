@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.widget.Button;
@@ -67,20 +68,38 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
 
-        Button diagnostics = new Button(this);
-        diagnostics.setText("گزارش علت بسته‌شدن نسخه قبلی");
-        diagnostics.setOnClickListener(v -> showPreviousExitReport());
-        root.addView(diagnostics, new LinearLayout.LayoutParams(-1, 52));
-
-        Button choose = new Button(this);
-        choose.setText("برای آزمایش، اینجا بزنید و فایل DWG را انتخاب کنید");
-        choose.setTextSize(16);
-        choose.setOnClickListener(v -> chooseDrawing());
-        root.addView(choose, new LinearLayout.LayoutParams(-1, 64));
-
+        FrameLayout workArea = new FrameLayout(this);
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
-        root.addView(surfaceView, new LinearLayout.LayoutParams(-1, 0, 1));
+        workArea.addView(surfaceView, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout centerControls = new LinearLayout(this);
+        centerControls.setOrientation(LinearLayout.VERTICAL);
+        centerControls.setGravity(Gravity.CENTER);
+        centerControls.setPadding(24, 24, 24, 24);
+        centerControls.setBackgroundColor(0x66202f3b);
+
+        Button choose = new Button(this);
+        choose.setText("انتخاب و بازکردن فایل DWG");
+        choose.setTextSize(18);
+        choose.setAllCaps(false);
+        centerControls.addView(choose, new LinearLayout.LayoutParams(-1, 64));
+        choose.setOnClickListener(v -> chooseDrawing());
+
+        Button diagnostics = new Button(this);
+        diagnostics.setText("گزارش علت بسته‌شدن نسخه قبلی");
+        diagnostics.setTextSize(16);
+        diagnostics.setAllCaps(false);
+        LinearLayout.LayoutParams diagnosticParams =
+            new LinearLayout.LayoutParams(-1, 60);
+        diagnosticParams.topMargin = 18;
+        centerControls.addView(diagnostics, diagnosticParams);
+        diagnostics.setOnClickListener(v -> showPreviousExitReport());
+
+        FrameLayout.LayoutParams controlsParams = new FrameLayout.LayoutParams(
+            -1, -2, Gravity.CENTER);
+        workArea.addView(centerControls, controlsParams);
+        root.addView(workArea, new LinearLayout.LayoutParams(-1, 0, 1));
 
         status = new TextView(this);
         status.setTextColor(0xffd7e3ed);
