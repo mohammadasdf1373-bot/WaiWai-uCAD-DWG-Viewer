@@ -8,7 +8,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
-import android.util.Base64;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.view.Choreographer;
@@ -23,8 +22,6 @@ import android.widget.TextView;
 import com.ucad.mobile.NativeBridge;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,8 +36,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView status;
     private volatile boolean surfaceReady = false;
     private volatile boolean drawingLoaded = false;
-    // uCAD may continue reading the descriptor on a native worker after the JNI call returns.
-    private volatile ParcelFileDescriptor activeDrawingFd;
     private boolean frameScheduled = false;
 
     @Override public void onCreate(Bundle state) {
@@ -260,26 +255,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
                 if (pfd == null) throw new IOException("فایل قابل خواندن نیست");
 
-                // Keep the descriptor alive: the native DWG loader may read it asynchronously.
-                ParcelFileDescriptor previous = activeDrawingFd;
-                activeDrawingFd = pfd;
-                if (previous != null) {
-                    try { engine.nativeCancelOpen(handle); } catch (Throwable ignored) { }
-                    try { previous.close(); } catch (IOException ignored) { }
-                }
+                // NativeOpenDrawingFd reads the descriptor synchronously and closes(fd)
+                // inside libucadmobile.so. Transfer ownership to native code to avoid a
+                // later ParcelFileDescriptor double-close on a reused descriptor number.
+                final int nativeFd = pfd.detachFd();
+                result = engine.nativeOpenDrawingFd(handle, nativeFd, name);
 
-                result = engine.nativeOpenDrawingFd(handle, pfd.getFd(), name);
-
-                // Wait for the native loader to finish while retaining the descriptor.
-                boolean loaded = false;
-                int progress = 0;
-                for (int attempt = 0; attempt < 120; attempt++) {
-                    loaded = engine.nativeHasDrawing(handle);
-                    if (loaded) break;
-                    progress = engine.nativeOpenProgress(handle);
-                    Thread.sleep(250L);
-                }
+                // The JNI open routine is synchronous: inspect the result immediately.
+                final boolean loaded = engine.nativeHasDrawing(handle);
                 if (loaded) engine.nativeFitView(handle);
+                final int progress = loaded ? 100 : engine.nativeOpenProgress(handle);
                 final boolean finalLoaded = loaded;
                 final int finalProgress = progress;
                 final String message = finalLoaded
@@ -359,11 +344,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             try { engine.nativeReleaseGl(handle); } catch (Throwable ignored) { }
             try { engine.nativeDestroy(handle); } catch (Throwable ignored) { }
             handle = 0L;
-        }
-        ParcelFileDescriptor pfd = activeDrawingFd;
-        activeDrawingFd = null;
-        if (pfd != null) {
-            try { pfd.close(); } catch (IOException ignored) { }
         }
         super.onDestroy();
     }
