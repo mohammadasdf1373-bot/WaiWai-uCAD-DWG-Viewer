@@ -138,7 +138,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 activeDrawingFd = pfd;
                 if (previous != null) {
                     try { engine.nativeCancelOpen(handle); } catch (Throwable ignored) { }
-                    try { engine.nativeReleaseForOpen(handle); } catch (Throwable ignored) { }
                     try { previous.close(); } catch (IOException ignored) { }
                 }
 
