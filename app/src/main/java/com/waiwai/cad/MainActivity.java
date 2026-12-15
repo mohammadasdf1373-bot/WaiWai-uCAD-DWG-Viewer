@@ -1,60 +1,179 @@
 package com.waiwai.cad;
 
 import android.app.Activity;
-import android.os.Bundle;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import android.view.Choreographer;
 import android.view.Gravity;
-import android.view.View;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-public final class MainActivity extends Activity {
+import com.ucad.mobile.NativeBridge;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity implements SurfaceHolder.Callback, Choreographer.FrameCallback {
     private static final int PICK_DWG = 41;
+
+    private final NativeBridge engine = new NativeBridge();
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private long handle = 0L;
+    private SurfaceView surfaceView;
     private TextView status;
+    private boolean surfaceReady = false;
+    private boolean frameScheduled = false;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 32, 24, 24);
-        root.setBackgroundColor(0xfff3f5f8);
+        root.setBackgroundColor(0xff101820);
+
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(16, 8, 16, 8);
+        toolbar.setBackgroundColor(0xff172b3a);
 
         TextView title = new TextView(this);
-        title.setText("WaiWai CAD");
-        title.setTextSize(26);
-        title.setTextColor(0xff142b45);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(title, new LinearLayout.LayoutParams(-1, 72));
+        title.setText("WaiWai · uCAD DWG");
+        title.setTextColor(0xffffffff);
+        title.setTextSize(19);
+        toolbar.addView(title, new LinearLayout.LayoutParams(0, 52, 1));
 
         Button open = new Button(this);
-        open.setText("باز کردن فایل DWG");
-        root.addView(open, new LinearLayout.LayoutParams(-1, 60));
-        open.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/acad", "application/octet-stream"});
-            startActivityForResult(i, PICK_DWG);
-        });
+        open.setText("باز کردن DWG");
+        toolbar.addView(open, new LinearLayout.LayoutParams(-2, 52));
+        open.setOnClickListener(v -> chooseDrawing());
+
+        root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+
+        surfaceView = new SurfaceView(this);
+        surfaceView.getHolder().addCallback(this);
+        root.addView(surfaceView, new LinearLayout.LayoutParams(-1, 0, 1));
 
         status = new TextView(this);
-        status.setTextSize(16);
-        status.setTextColor(0xff34495e);
-        status.setPadding(0, 24, 0, 0);
-        status.setText("در انتظار انتخاب فایل");
+        status.setTextColor(0xffd7e3ed);
+        status.setTextSize(14);
+        status.setPadding(14, 10, 14, 12);
+        status.setText("موتور uCAD در حال راه‌اندازی است…");
         root.addView(status, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
+
+        try {
+            handle = engine.nativeCreate(getResources().getDisplayMetrics().density);
+            status.setText(handle != 0L
+                ? "موتور uCAD بارگذاری شد؛ یک فایل DWG انتخاب کنید."
+                : "موتور بارگذاری شد اما ساخت نمونه موتور ناموفق بود.");
+        } catch (Throwable t) {
+            status.setText("خطای بارگذاری موتور: " + t.getClass().getSimpleName() + " — " + t.getMessage());
+        }
+    }
+
+    private void chooseDrawing() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/acad", "application/octet-stream", "image/vnd.dwg"});
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, PICK_DWG);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_DWG || resultCode != RESULT_OK || data == null) return;
+        if (requestCode != PICK_DWG || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (uri == null) return;
-        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        status.setText("فایل انتخاب شد: " + uri.getLastPathSegment()
-            + "\nموتور uCAD هنوز به بستهٔ ساخت متصل نشده است؛ نمایش DWG تا اتصال کتابخانه فعال نمی‌شود.");
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException ignored) { }
+        final String name = displayName(uri);
+        status.setText("در حال بازکردن " + name + " …");
+        io.execute(() -> {
+            String result;
+            try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd == null) throw new IOException("فایل قابل خواندن نیست");
+                result = engine.nativeOpenDrawingFd(handle, pfd.getFd(), name);
+                boolean loaded = engine.nativeHasDrawing(handle);
+                if (loaded) engine.nativeFitView(handle);
+                final String message = loaded
+                    ? "فایل به موتور uCAD تحویل شد: " + name + (result == null || result.isEmpty() ? "" : "\n" + result)
+                    : "موتور فایل را نپذیرفت: " + name + (result == null ? "" : "\n" + result);
+                runOnUiThread(() -> status.setText(message));
+            } catch (Throwable t) {
+                final String message = "خطا در بازکردن فایل: " + t.getClass().getSimpleName() + " — " + t.getMessage();
+                runOnUiThread(() -> status.setText(message));
+            }
+        });
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (i >= 0) return c.getString(i);
+            }
+        } catch (Exception ignored) { }
+        return uri.getLastPathSegment() == null ? "drawing.dwg" : uri.getLastPathSegment();
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (handle == 0L) return;
+        try {
+            engine.nativeSurfaceCreated(handle, holder.getSurface());
+            surfaceReady = true;
+            scheduleFrame();
+        } catch (Throwable t) {
+            runOnUiThread(() -> status.setText("خطای ایجاد سطح نمایش: " + t.getMessage()));
+        }
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (handle != 0L) engine.nativeSurfaceChanged(handle, width, height);
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        if (handle != 0L) {
+            try { engine.nativeSurfaceDestroyed(handle); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void scheduleFrame() {
+        if (!frameScheduled && surfaceReady) {
+            frameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    }
+
+    @Override public void doFrame(long frameTimeNanos) {
+        frameScheduled = false;
+        if (!surfaceReady || handle == 0L) return;
+        try { engine.nativeDrawFrame(handle); }
+        catch (Throwable t) {
+            status.setText("خطای رندر موتور: " + t.getMessage());
+            return;
+        }
+        scheduleFrame();
+    }
+
+    @Override protected void onDestroy() {
+        surfaceReady = false;
+        Choreographer.getInstance().removeFrameCallback(this);
+        io.shutdownNow();
+        if (handle != 0L) {
+            try { engine.nativeReleaseGl(handle); } catch (Throwable ignored) { }
+            try { engine.nativeDestroy(handle); } catch (Throwable ignored) { }
+            handle = 0L;
+        }
+        super.onDestroy();
     }
 }
