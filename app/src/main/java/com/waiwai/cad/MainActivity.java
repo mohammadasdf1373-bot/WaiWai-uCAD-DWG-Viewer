@@ -31,6 +31,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView status;
     private volatile boolean surfaceReady = false;
     private volatile boolean drawingLoaded = false;
+    // uCAD may continue reading the descriptor on a native worker after the JNI call returns.
+    private volatile ParcelFileDescriptor activeDrawingFd;
     private boolean frameScheduled = false;
 
     @Override public void onCreate(Bundle state) {
@@ -127,16 +129,39 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status.setText("در حال بازکردن " + name + " …");
         io.execute(() -> {
             String result;
-            try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            try {
+                ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
                 if (pfd == null) throw new IOException("فایل قابل خواندن نیست");
+
+                // Keep the descriptor alive: the native DWG loader may read it asynchronously.
+                ParcelFileDescriptor previous = activeDrawingFd;
+                activeDrawingFd = pfd;
+                if (previous != null) {
+                    try { engine.nativeCancelOpen(handle); } catch (Throwable ignored) { }
+                    try { engine.nativeReleaseForOpen(handle); } catch (Throwable ignored) { }
+                    try { previous.close(); } catch (IOException ignored) { }
+                }
+
                 result = engine.nativeOpenDrawingFd(handle, pfd.getFd(), name);
-                boolean loaded = engine.nativeHasDrawing(handle);
+
+                // Wait for the native loader to finish while retaining the descriptor.
+                boolean loaded = false;
+                int progress = 0;
+                for (int attempt = 0; attempt < 120; attempt++) {
+                    loaded = engine.nativeHasDrawing(handle);
+                    if (loaded) break;
+                    progress = engine.nativeOpenProgress(handle);
+                    Thread.sleep(250L);
+                }
                 if (loaded) engine.nativeFitView(handle);
-                final String message = loaded
-                    ? "فایل به موتور uCAD تحویل شد: " + name + (result == null || result.isEmpty() ? "" : "\n" + result)
-                    : "موتور فایل را نپذیرفت: " + name + (result == null ? "" : "\n" + result);
+                final boolean finalLoaded = loaded;
+                final int finalProgress = progress;
+                final String message = finalLoaded
+                    ? "فایل در موتور uCAD بارگذاری شد: " + name + (result == null || result.isEmpty() ? "" : "\n" + result)
+                    : "خواندن فایل کامل نشد: " + name + " (پیشرفت موتور: " + finalProgress + ")"
+                        + (result == null || result.isEmpty() ? "" : "\n" + result);
                 runOnUiThread(() -> {
-                    drawingLoaded = loaded;
+                    drawingLoaded = finalLoaded;
                     status.setText(message);
                     if (drawingLoaded) scheduleFrame();
                 });
@@ -204,9 +229,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Choreographer.getInstance().removeFrameCallback(this);
         io.shutdownNow();
         if (handle != 0L) {
+            try { engine.nativeCancelOpen(handle); } catch (Throwable ignored) { }
             try { engine.nativeReleaseGl(handle); } catch (Throwable ignored) { }
             try { engine.nativeDestroy(handle); } catch (Throwable ignored) { }
             handle = 0L;
+        }
+        ParcelFileDescriptor pfd = activeDrawingFd;
+        activeDrawingFd = null;
+        if (pfd != null) {
+            try { pfd.close(); } catch (IOException ignored) { }
         }
         super.onDestroy();
     }
