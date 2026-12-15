@@ -191,30 +191,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     .append("Description: ").append(info.getDescription()).append("\\n")
                     .append("PSS: ").append(info.getPss()).append(" KB; RSS: ")
                     .append(info.getRss()).append(" KB\\n");
-                InputStream trace = info.getTraceInputStream();
-                if (trace != null) {
-                    try (InputStream in = trace; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-                        byte[] buffer = new byte[8192];
-                        int n;
-                        while ((n = in.read(buffer)) != -1 && bytes.size() < 1024 * 1024) {
-                            bytes.write(buffer, 0, n);
-                        }
-                        byte[] raw = bytes.toByteArray();
-                        String decoded = new String(raw, StandardCharsets.UTF_8);
-                        boolean printable = decoded.length() > 0;
-                        for (int i = 0; i < Math.min(decoded.length(), 300); i++) {
-                            char ch = decoded.charAt(i);
-                            if (ch < 9 || (ch > 13 && ch < 32)) { printable = false; break; }
-                        }
-                        out.append("Trace (").append(raw.length).append(" bytes):\\n");
-                        out.append(printable ? decoded : Base64.encodeToString(raw, Base64.NO_WRAP));
-                        out.append("\\n");
-                    } catch (Exception e) {
-                        out.append("Trace read error: ").append(e).append("\\n");
-                    }
-                } else {
-                    out.append("Native/ANR trace unavailable from Android for this exit.\\n");
-                }
+                // Deliberately omit getTraceInputStream(): some Android providers block
+                // while opening/reading native tombstones. Basic exit metadata is enough
+                // to distinguish native crash, Java crash, ANR and system termination.
+                out.append("Trace collection skipped to keep diagnostics responsive.\\n");
             }
         } catch (Throwable t) {
             out.append("Diagnostic read failed: ").append(t.getClass().getName())
